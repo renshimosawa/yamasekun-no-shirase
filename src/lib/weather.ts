@@ -1,101 +1,50 @@
-export const HACHINOHE_FORECAST_URL =
-  "https://weather.tsukumijima.net/api/forecast/city/020030" as const;
+// 気象庁の府県天気予報（青森県）。八戸市は「三八上北」の予報区、気温は八戸の地点を使う。
+export const AOMORI_FORECAST_URL =
+  "https://www.jma.go.jp/bosai/forecast/data/forecast/020000.json" as const;
+const SANPACHI_KAMIKITA_AREA_CODE = "020030";
+const HACHINOHE_TEMP_POINT_CODE = "31602";
 
-export interface ForecastChanceOfRain {
-  T00_06: string;
-  T06_12: string;
-  T12_18: string;
-  T18_24: string;
-}
+type JmaForecastArea = {
+  area: { name: string; code: string };
+  weathers?: string[];
+  winds?: string[];
+  temps?: string[];
+};
 
-export interface ForecastTemperatureValue {
-  celsius: string | null;
-  fahrenheit: string | null;
-}
+type JmaTimeSeries = {
+  timeDefines: string[];
+  areas: JmaForecastArea[];
+};
 
-export interface ForecastTemperature {
-  min: ForecastTemperatureValue;
-  max: ForecastTemperatureValue;
-}
-
-export interface ForecastDetail {
-  weather: string;
-  wind: string;
-  wave: string;
-}
-
-export interface ForecastImage {
-  title: string;
-  url: string;
-  width: number;
-  height: number;
-}
-
-export interface Forecast {
-  date: string;
-  dateLabel: string;
-  telop: string;
-  detail: ForecastDetail;
-  temperature: ForecastTemperature;
-  chanceOfRain: ForecastChanceOfRain;
-  image: ForecastImage;
-}
-
-export interface ForecastDescription {
-  publicTime: string;
-  publicTimeFormatted: string;
-  headlineText: string;
-  bodyText: string;
-  text: string;
-}
-
-export interface ForecastLocation {
-  area: string;
-  prefecture: string;
-  district: string;
-  city: string;
-}
-
-export interface ForecastCopyrightProvider {
-  link: string;
-  name: string;
-  note: string;
-}
-
-export interface ForecastCopyrightImage {
-  title: string;
-  link: string;
-  url: string;
-  width: number;
-  height: number;
-}
-
-export interface ForecastCopyright {
-  title: string;
-  link: string;
-  image: ForecastCopyrightImage;
-  provider: ForecastCopyrightProvider[];
-}
-
-export interface WeatherForecastResponse {
-  publicTime: string;
-  publicTimeFormatted: string;
+type JmaForecastReport = {
   publishingOffice: string;
-  title: string;
-  link: string;
-  description: ForecastDescription;
-  forecasts: Forecast[];
-  location: ForecastLocation;
-  copyright: ForecastCopyright;
-}
+  reportDatetime: string;
+  timeSeries: JmaTimeSeries[];
+};
 
-export async function fetchHachinoheForecast(): Promise<WeatherForecastResponse> {
-  const response = await fetch(HACHINOHE_FORECAST_URL, {
-    headers: {
-      "Content-Type": "application/json",
-    },
-    cache: "no-store",
-  });
+export type HachinoheForecast = {
+  /** 今日の天気（例: くもり　所により　雪） */
+  weather: string | null;
+  /** 今日の風（例: 西の風　やや強く） */
+  wind: string | null;
+  /** 今日の最高気温（℃）。17時発表以降は null */
+  maxTemperature: string | null;
+  /** 今日の最低気温（℃）。気象庁は当日の最低気温を予報しないため常に null */
+  minTemperature: string | null;
+};
+
+// 予報の timeDefines（+09:00 付き）から、日本時間の日付（YYYY-MM-DD）と時刻（HH）を取り出す
+const toJstDateHour = (timeDefine: string) => ({
+  date: timeDefine.slice(0, 10),
+  hour: timeDefine.slice(11, 13),
+});
+
+const todayInJst = () =>
+  new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+export async function fetchHachinoheForecast(): Promise<HachinoheForecast> {
+  // ヘッダーを付けるとプリフライトが発生し、気象庁側で許可されていないため付けない
+  const response = await fetch(AOMORI_FORECAST_URL, { cache: "no-store" });
 
   if (!response.ok) {
     throw new Error(
@@ -103,8 +52,40 @@ export async function fetchHachinoheForecast(): Promise<WeatherForecastResponse>
     );
   }
 
-  const data = (await response.json()) as WeatherForecastResponse;
-  return data;
+  const reports = (await response.json()) as JmaForecastReport[];
+  // [0] が今日・明日・明後日の短期予報、[1] は週間予報
+  const shortTerm = reports[0];
+  if (!shortTerm) {
+    throw new Error("Forecast data is empty");
+  }
+
+  const [weatherSeries, , tempSeries] = shortTerm.timeSeries;
+
+  // 先頭の時間帯が今日（17時発表では今夜）の予報
+  const area = weatherSeries?.areas.find(
+    (a) => a.area.code === SANPACHI_KAMIKITA_AREA_CODE
+  );
+
+  // 気温は「その日の 09:00」が日中の最高、「その日の 00:00」が朝の最低。
+  // 当日の 00:00 の値は予報ではないので使わない。
+  const today = todayInJst();
+  const tempPoint = tempSeries?.areas.find(
+    (a) => a.area.code === HACHINOHE_TEMP_POINT_CODE
+  );
+  let maxTemperature: string | null = null;
+  tempSeries?.timeDefines.forEach((timeDefine, index) => {
+    const { date, hour } = toJstDateHour(timeDefine);
+    if (date === today && hour === "09") {
+      maxTemperature = tempPoint?.temps?.[index] ?? null;
+    }
+  });
+
+  return {
+    weather: area?.weathers?.[0] ?? null,
+    wind: area?.winds?.[0] ?? null,
+    maxTemperature,
+    minTemperature: null,
+  };
 }
 
 // JMA AMeDAS types
@@ -229,6 +210,10 @@ export type CurrentWeather = {
   pressure: number | null;
   normalPressure: number | null;
   weather: string | null;
+  /** 気温・風の観測時刻（日本時間、例: 2026-12-26T09:40:00+09:00）。10分ごとに更新 */
+  observedAt: string | null;
+  /** 天気の観測時刻。天気は1時間ごとの観測なので observedAt より古いことがある */
+  weatherObservedAt: string | null;
 };
 
 const EMPTY_WEATHER: CurrentWeather = {
@@ -238,7 +223,36 @@ const EMPTY_WEATHER: CurrentWeather = {
   pressure: null,
   normalPressure: null,
   weather: null,
+  observedAt: null,
+  weatherObservedAt: null,
 };
+
+// AMeDAS の観測キー（日本時間の YYYYMMDDHHmmss）を ISO 形式にする
+function amedasKeyToIso(key: string): string {
+  return `${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T${key.slice(8, 10)}:${key.slice(10, 12)}:00+09:00`;
+}
+
+// field に値が入っている最新の観測キー
+function latestKeyWith(
+  data: AmedasPointData,
+  keys: string[],
+  field: keyof AmedasObservation
+): string | null {
+  for (const key of keys) {
+    const value = data[key][field];
+    if (Array.isArray(value) && typeof value[0] === "number") {
+      return key;
+    }
+  }
+  return null;
+}
+
+/** 観測時刻（ISO）を「9:40」の形にする */
+export function formatObservedTime(iso: string): string {
+  const hour = Number(iso.slice(11, 13));
+  const minute = iso.slice(14, 16);
+  return `${hour}:${minute}`;
+}
 
 // Pick the latest (entries sorted desc) value for a field across observations
 function pickLatest(
@@ -301,6 +315,9 @@ export async function fetchCurrentWeather(
   const keys = Object.keys(data).sort().reverse();
   const windDirCode = pickLatest(data, keys, "windDirection");
   const weatherCode = pickLatest(data, keys, "weather");
+  const observedKey =
+    latestKeyWith(data, keys, "temp") ?? latestKeyWith(data, keys, "wind");
+  const weatherKey = latestKeyWith(data, keys, "weather");
 
   return {
     temperature: pickLatest(data, keys, "temp"),
@@ -309,6 +326,8 @@ export async function fetchCurrentWeather(
     pressure: pickLatest(data, keys, "pressure"),
     normalPressure: pickLatest(data, keys, "normalPressure"),
     weather: weatherCode !== null ? (AMEDAS_WEATHER_NAMES[weatherCode] ?? null) : null,
+    observedAt: observedKey ? amedasKeyToIso(observedKey) : null,
+    weatherObservedAt: weatherKey ? amedasKeyToIso(weatherKey) : null,
   };
 }
 
