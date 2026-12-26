@@ -30,7 +30,15 @@ type CreatePostRequest = {
   wind?: number | null;
   pressure?: number | null;
   normal_pressure?: number | null;
+  temperature_station?: string | null;
+  wind_station?: string | null;
+  pressure_station?: string | null;
+  weather_station?: string | null;
 };
+
+// アメダスの観測所番号は5桁の数字。それ以外は保存しない
+const sanitizeStationId = (value: unknown): string | null =>
+  typeof value === "string" && /^\d{5}$/.test(value) ? value : null;
 
 const truncateText = (text: string, maxLength: number) =>
   text.length <= maxLength ? text : `${text.slice(0, maxLength)}...`;
@@ -92,6 +100,11 @@ export async function POST(request: Request) {
     const body = (await request.json()) as CreatePostRequest;
     const { description, smell_type, latitude, longitude, intensity, emoji, temperature, wind_direction, weather, wind, pressure, normal_pressure } =
       body;
+    // 気象値ごとに、値を取ったアメダス観測所（分析で、どの観測所のデータかを判別するため）
+    const temperatureStation = sanitizeStationId(body.temperature_station);
+    const windStation = sanitizeStationId(body.wind_station);
+    const pressureStation = sanitizeStationId(body.pressure_station);
+    const weatherStation = sanitizeStationId(body.weather_station);
 
     if (!description || description.trim().length === 0) {
       return NextResponse.json(
@@ -181,6 +194,10 @@ export async function POST(request: Request) {
       wind: wind ?? null,
       pressure: pressure ?? null,
       normal_pressure: normal_pressure ?? null,
+      temperature_station: temperatureStation,
+      wind_station: windStation,
+      pressure_station: pressureStation,
+      weather_station: weatherStation,
       address: geocoded.address,
       municipality: geocoded.municipality,
       district: geocoded.district,

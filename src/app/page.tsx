@@ -3,7 +3,7 @@
 export const dynamic = "force-dynamic";
 
 import dynamicImport from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "next-auth";
 import { getSession } from "next-auth/react";
 
@@ -11,6 +11,9 @@ import {
   fetchCurrentWeather,
   fetchHachinoheForecast,
   formatObservedTime,
+  haversineDist,
+  isInHachinoheForecastArea,
+  type CurrentWeatherStations,
   type CurrentWeather,
   type HachinoheForecast,
 } from "@/lib/weather";
@@ -33,6 +36,22 @@ const OpenStreetMap = dynamicImport(
 );
 
 type TodayForecast = HachinoheForecast;
+
+type Coordinates = { latitude: number; longitude: number };
+
+// 現在地が取れない時に使う地点（八戸市の中心あたり）
+const FALLBACK_COORDS: Coordinates = { latitude: 40.5086, longitude: 141.482 };
+// 現在地を待つ時間。過ぎても取れなければ FALLBACK_COORDS の天気を出す
+const GEOLOCATION_WAIT_MS = 3000;
+// 前に天気を取った地点からこれ以上動いたら、取り直す
+const REFETCH_DISTANCE_KM = 1;
+
+const EMPTY_STATIONS: CurrentWeatherStations = {
+  temperature: null,
+  wind: null,
+  pressure: null,
+  weather: null,
+};
 
 const DOMAIN_NOTICE_DISMISSED_KEY = "domain_notice_dismissed_v1";
 
@@ -151,6 +170,10 @@ export default function Home() {
   const [weatherObservedAt, setWeatherObservedAt] = useState<string | null>(
     null,
   );
+  const [stations, setStations] =
+    useState<CurrentWeatherStations>(EMPTY_STATIONS);
+  // 八戸の予報（三八上北）の範囲にいるか。範囲外では予報を使わない
+  const [isInForecastArea, setIsInForecastArea] = useState(true);
   const [isLoadingTemp, setIsLoadingTemp] = useState(true);
   // 風のエフェクトは自動では動かさず、利用者がボタンで付けた時だけ表示する
   const [isWindEffectOn, setIsWindEffectOn] = useState(false);
@@ -162,25 +185,74 @@ export default function Home() {
     setCurrentWeather(weather.weather);
     setObservedAt(weather.observedAt);
     setWeatherObservedAt(weather.weatherObservedAt);
+    setStations(weather.stations);
   }, []);
   const [tempError, setTempError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const loadCurrentWeather = async () => {
+  // 天気は現在地で取る。現在地が取れない時は FALLBACK_COORDS で取る
+  const weatherCoordsRef = useRef<Coordinates>(FALLBACK_COORDS);
+  const lastWeatherCoordsRef = useRef<Coordinates | null>(null);
+  // 古いリクエストの結果で、新しい地点の表示を上書きしないための番号
+  const weatherRequestIdRef = useRef(0);
+
+  const loadWeatherAt = useCallback(
+    async (coords: Coordinates) => {
+      lastWeatherCoordsRef.current = coords;
+      const requestId = ++weatherRequestIdRef.current;
       try {
-        const weather = await fetchCurrentWeather(40.5086, 141.482);
+        const [weather, inArea] = await Promise.all([
+          fetchCurrentWeather(coords.latitude, coords.longitude),
+          isInHachinoheForecastArea(coords.latitude, coords.longitude),
+        ]);
+        if (requestId !== weatherRequestIdRef.current) return;
         applyCurrentWeather(weather);
+        setIsInForecastArea(inArea);
+        setTempError(null);
       } catch (err) {
+        if (requestId !== weatherRequestIdRef.current) return;
         setTempError(
           err instanceof Error ? err.message : "気温の取得に失敗しました。",
         );
       } finally {
-        setIsLoadingTemp(false);
+        if (requestId === weatherRequestIdRef.current) {
+          setIsLoadingTemp(false);
+        }
       }
-    };
+    },
+    [applyCurrentWeather],
+  );
 
-    void loadCurrentWeather();
-  }, [applyCurrentWeather]);
+  // 現在地を少し待ち、取れなければ八戸の天気を出す
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (!lastWeatherCoordsRef.current) {
+        void loadWeatherAt(FALLBACK_COORDS);
+      }
+    }, GEOLOCATION_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [loadWeatherAt]);
+
+  const handleUserPositionChange = useCallback(
+    (coords: Coordinates) => {
+      weatherCoordsRef.current = coords;
+      const last = lastWeatherCoordsRef.current;
+      const movedKm = last
+        ? haversineDist(
+            last.latitude,
+            last.longitude,
+            coords.latitude,
+            coords.longitude,
+          )
+        : Infinity;
+      // 最初に現在地が取れた時と、前に取った地点から離れた時だけ取り直す
+      if (last === null || last === FALLBACK_COORDS || movedKm >= REFETCH_DISTANCE_KM) {
+        void loadWeatherAt(coords);
+      }
+    },
+    [loadWeatherAt],
+  );
+
+  const activeForecast = isInForecastArea ? forecast : null;
 
   const weatherCard = useMemo(() => {
     if (isLoadingTemp) {
@@ -193,22 +265,25 @@ export default function Home() {
     }
 
     // 天気は現在の観測値を優先し、観測が無い時だけ予報で補う
-    const forecastWeather = forecast?.weather ?? null;
+    const forecastWeather = activeForecast?.weather ?? null;
     const shownWeather = currentWeather ?? forecastWeather;
     // 天気は1時間ごとの観測なので、気温・風と時刻が違う時は観測時刻を添える
-    const weatherTimeNote =
+    const weatherTime =
       weatherObservedAt && weatherObservedAt !== observedAt
-        ? `（${formatObservedTime(weatherObservedAt)}観測）`
+        ? ` ${formatObservedTime(weatherObservedAt)}観測`
         : "";
+    const weatherNote = stations.weather
+      ? `（${stations.weather.name}${weatherTime}）`
+      : "";
     const weatherLine = currentWeather
-      ? `現在の天気: ${currentWeather}${weatherTimeNote}`
+      ? `現在の天気: ${currentWeather}${weatherNote}`
       : forecastWeather
         ? `天気（予報）: ${forecastWeather}`
         : tempError
           ? `エラー: ${tempError}`
           : "天気情報が利用できません。";
-    const forecastWindLine = forecast?.wind
-      ? `\n風の予報: ${forecast.wind}`
+    const forecastWindLine = activeForecast?.wind
+      ? `\n風の予報: ${activeForecast.wind}`
       : "";
 
     return {
@@ -219,16 +294,17 @@ export default function Home() {
           : (tempError ?? "--"),
       temperatureTooltip:
         currentTemp !== null
-          ? `現在気温: ${currentTemp.toFixed(1)}℃`
+          ? `現在気温: ${currentTemp.toFixed(1)}℃${stations.temperature ? `（${stations.temperature.name}）` : ""}`
           : (tempError ?? "気温の取得に失敗しました。"),
       tooltip: `${weatherLine}${forecastWindLine}`,
     } as const;
   }, [
-    forecast,
+    activeForecast,
     currentTemp,
     currentWeather,
     observedAt,
     weatherObservedAt,
+    stations,
     isLoadingTemp,
     tempError,
   ]);
@@ -289,16 +365,8 @@ export default function Home() {
         console.error("Failed to refresh forecast", err);
       }
 
-      // 現在の天気・気温・風を更新
-      try {
-        const weather = await fetchCurrentWeather(40.5086, 141.482);
-        applyCurrentWeather(weather);
-        setTempError(null);
-      } catch (err) {
-        setTempError(
-          err instanceof Error ? err.message : "気温の取得に失敗しました。",
-        );
-      }
+      // 現在の天気・気温・風を、今いる場所で更新
+      await loadWeatherAt(weatherCoordsRef.current);
 
       // 投稿データを更新
       await fetchPosts();
@@ -307,7 +375,7 @@ export default function Home() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [fetchPosts, applyCurrentWeather]);
+  }, [fetchPosts, loadWeatherAt]);
 
   return (
     <div className="font-sans relative min-h-[100svh] w-screen overflow-hidden">
@@ -317,6 +385,7 @@ export default function Home() {
           onMarkerSelect={setSelectedGroup}
           followUserRequestToken={followUserRequestToken}
           onGeolocationFixChange={setHasGeolocationFix}
+          onUserPositionChange={handleUserPositionChange}
         />
       </div>
       {isWindEffectOn && (
@@ -350,13 +419,18 @@ export default function Home() {
           label="風"
           tooltip={
             currentWindDir !== null
-              ? `風向: ${degreesToCompass(currentWindDir)}（${Math.round(currentWindDir)}°）${currentWindSpeed !== null ? `\n風速: ${currentWindSpeed.toFixed(1)}m/s` : ""}${forecast?.wind ? `\n予報: ${forecast.wind}` : ""}`
-              : (forecast?.wind ?? weatherCard.tooltip)
+              ? `風向: ${degreesToCompass(currentWindDir)}（${Math.round(currentWindDir)}°）${currentWindSpeed !== null ? `\n風速: ${currentWindSpeed.toFixed(1)}m/s` : ""}${stations.wind ? `\n観測所: ${stations.wind.name}` : ""}${activeForecast?.wind ? `\n予報: ${activeForecast.wind}` : ""}`
+              : (activeForecast?.wind ?? weatherCard.tooltip)
           }
         />
         {observedAt && (
-          <p className="w-16 rounded-full bg-black/70 py-1 text-center text-[10px] font-medium text-white shadow-lg backdrop-blur">
-            {formatObservedTime(observedAt)}現在
+          <p className="w-16 rounded-2xl bg-black/70 py-1 text-center text-[10px] font-medium leading-tight text-white shadow-lg backdrop-blur">
+            {stations.temperature && (
+              <span className="block truncate px-1">
+                {stations.temperature.name}
+              </span>
+            )}
+            <span className="block">{formatObservedTime(observedAt)}現在</span>
           </p>
         )}
       </aside>

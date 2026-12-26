@@ -36,6 +36,10 @@ type OpenStreetMapProps = {
   onMarkerSelect?: (group: MapPostGroup) => void;
   followUserRequestToken?: number;
   onGeolocationFixChange?: (hasFix: boolean) => void;
+  onUserPositionChange?: (position: {
+    latitude: number;
+    longitude: number;
+  }) => void;
 };
 
 const LeafletMap = dynamic(() => import("./LeafletMap"), {
@@ -47,6 +51,7 @@ export default function OpenStreetMap({
   onMarkerSelect,
   followUserRequestToken,
   onGeolocationFixChange,
+  onUserPositionChange,
   ...props
 }: OpenStreetMapProps) {
   return (
@@ -56,6 +61,7 @@ export default function OpenStreetMap({
       onMarkerSelect={onMarkerSelect}
       followUserRequestToken={followUserRequestToken}
       onGeolocationFixChange={onGeolocationFixChange}
+      onUserPositionChange={onUserPositionChange}
     />
   );
 }
