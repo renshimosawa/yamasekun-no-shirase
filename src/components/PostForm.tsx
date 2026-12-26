@@ -11,7 +11,10 @@ import {
   type SmellType,
 } from "@/constants/smell";
 import EmojiPicker from "@/components/EmojiPicker";
-import { fetchCurrentWeather } from "@/lib/weather";
+import {
+  fetchCurrentWeather,
+  type CurrentWeatherStations,
+} from "@/lib/weather";
 
 export type PostFormProps = {
   onSubmitted: () => Promise<void> | void;
@@ -50,6 +53,8 @@ type WeatherState = {
   windSpeed: number | null;
   pressure: number | null;
   normalPressure: number | null;
+  /** 項目ごとに、値を取ったアメダス観測所 */
+  stations: CurrentWeatherStations;
 };
 
 const emptyWeather: WeatherState = {
@@ -59,6 +64,12 @@ const emptyWeather: WeatherState = {
   windSpeed: null,
   pressure: null,
   normalPressure: null,
+  stations: {
+    temperature: null,
+    wind: null,
+    pressure: null,
+    weather: null,
+  },
 };
 
 const initialFormState: PostFormState = {
@@ -146,6 +157,7 @@ export default function PostForm({
             windSpeed: w.windSpeed,
             pressure: w.pressure,
             normalPressure: w.normalPressure,
+            stations: w.stations,
           })
         )
         .catch((err) => console.error("Failed to fetch weather", err));
@@ -274,6 +286,10 @@ export default function PostForm({
           wind: weather.windSpeed,
           pressure: weather.pressure,
           normal_pressure: weather.normalPressure,
+          temperature_station: weather.stations.temperature?.id ?? null,
+          wind_station: weather.stations.wind?.id ?? null,
+          pressure_station: weather.stations.pressure?.id ?? null,
+          weather_station: weather.stations.weather?.id ?? null,
         }),
       });
 

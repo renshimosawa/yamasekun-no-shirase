@@ -41,6 +41,11 @@ type LeafletMapProps = {
   onMarkerSelect?: (group: MapPostGroup) => void;
   followUserRequestToken?: number;
   onGeolocationFixChange?: (hasFix: boolean) => void;
+  /** 現在地が取れた時・変わった時に呼ぶ */
+  onUserPositionChange?: (position: {
+    latitude: number;
+    longitude: number;
+  }) => void;
 };
 
 export default function LeafletMap({
@@ -50,6 +55,7 @@ export default function LeafletMap({
   onMarkerSelect,
   followUserRequestToken,
   onGeolocationFixChange,
+  onUserPositionChange,
 }: LeafletMapProps) {
   const [userPosition, setUserPosition] = useState<LatLngExpression | null>(
     null,
@@ -58,6 +64,9 @@ export default function LeafletMap({
   const [shouldFollowUser, setShouldFollowUser] = useState(true);
   const userPositionRef = useRef<LatLngExpression | null>(null);
   userPositionRef.current = userPosition;
+  // watchPosition は1回だけ登録するので、最新のコールバックは ref で持つ
+  const onUserPositionChangeRef = useRef(onUserPositionChange);
+  onUserPositionChangeRef.current = onUserPositionChange;
 
   const smellIconCache = useRef(new Map<SmellType, L.DivIcon>());
 
@@ -144,6 +153,7 @@ export default function LeafletMap({
       const { latitude, longitude } = position.coords;
       setUserPosition([latitude, longitude]);
       setHasGeolocationFix(true);
+      onUserPositionChangeRef.current?.({ latitude, longitude });
     };
 
     const watcherId = navigator.geolocation.watchPosition(onSuccess, () => {
