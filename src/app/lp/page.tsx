@@ -125,7 +125,7 @@ const usedOpenData = [
   },
   {
     name: "八戸の天気予報",
-    provider: "気象庁（天気予報 API〈weather.tsukumijima.net〉経由）",
+    provider: "気象庁",
     license: "気象庁ホームページ利用規約",
     licenseUrl: "https://www.jma.go.jp/jma/kishou/info/coment.html",
   },
