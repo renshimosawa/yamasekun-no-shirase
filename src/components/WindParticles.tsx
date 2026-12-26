@@ -20,8 +20,8 @@ type Particle = {
 };
 
 // 画面の面積あたりの粒子数と上限
-const AREA_PER_PARTICLE = 15000;
-const MAX_PARTICLES = 150;
+const AREA_PER_PARTICLE = 21500;
+const MAX_PARTICLES = 35;
 // 空気の密度（kg/m³）。風圧 = ½ × 密度 × 風速²（Pa）
 const AIR_DENSITY = 1.225;
 // 始点から終点までの距離（CSS px）。風圧 1Pa あたりの長さと、下限・上限
