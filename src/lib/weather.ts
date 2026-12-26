@@ -88,6 +88,51 @@ export async function fetchHachinoheForecast(): Promise<HachinoheForecast> {
   };
 }
 
+// 三八上北の予報区に入る市町村（国土地理院の市区町村コード）。
+// 気象庁の area.json で、class10 が 020030（三八上北）の class20 から取った
+const SANPACHI_KAMIKITA_MUNI_CODES = new Set([
+  "02203", // 八戸市
+  "02206", // 十和田市
+  "02207", // 三沢市
+  "02401", // 野辺地町
+  "02402", // 七戸町
+  "02405", // 六戸町
+  "02406", // 横浜町
+  "02408", // 東北町
+  "02411", // 六ヶ所村
+  "02412", // おいらせ町
+  "02441", // 三戸町
+  "02442", // 五戸町
+  "02443", // 田子町
+  "02445", // 南部町
+  "02446", // 階上町
+  "02450", // 新郷村
+]);
+
+/**
+ * 指定した地点が、八戸の予報（三八上北）の範囲に入るか。
+ * 国土地理院の逆ジオコーディングで市町村を引く。取れなかった時は false
+ */
+export async function isInHachinoheForecastArea(
+  latitude: number,
+  longitude: number
+): Promise<boolean> {
+  try {
+    const url = new URL(
+      "https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress"
+    );
+    url.searchParams.set("lat", latitude.toString());
+    url.searchParams.set("lon", longitude.toString());
+    const res = await fetch(url.toString(), { cache: "no-store" });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { results?: { muniCd?: string } | null };
+    const muniCd = data.results?.muniCd?.trim();
+    return muniCd ? SANPACHI_KAMIKITA_MUNI_CODES.has(muniCd) : false;
+  } catch {
+    return false;
+  }
+}
+
 // JMA AMeDAS types
 interface AmedasStation {
   type: string;
@@ -160,7 +205,8 @@ function toDecimalDeg(d: [number, number]): number {
   return d[0] + d[1] / 60;
 }
 
-function haversineDist(lat1: number, lon1: number, lat2: number, lon2: number): number {
+/** 2地点間の距離（km） */
+export function haversineDist(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
@@ -203,6 +249,26 @@ async function fetchAmedasLatestTime(): Promise<Date> {
   return new Date();
 }
 
+/** 値を取った観測所。分析の時に、どの観測所のデータかを判別するために残す */
+export type AmedasStationRef = {
+  /** アメダスの観測所番号（例: 31602） */
+  id: string;
+  /** 観測所名（例: 八戸） */
+  name: string;
+  /** 指定した地点からの距離（km） */
+  distanceKm: number;
+};
+
+/** 項目ごとに、値を取った観測所。値が取れなかった項目は null */
+export type CurrentWeatherStations = {
+  temperature: AmedasStationRef | null;
+  /** 風向と風速 */
+  wind: AmedasStationRef | null;
+  /** 気圧と海面気圧 */
+  pressure: AmedasStationRef | null;
+  weather: AmedasStationRef | null;
+};
+
 export type CurrentWeather = {
   temperature: number | null;
   windDirection: number | null;
@@ -210,10 +276,18 @@ export type CurrentWeather = {
   pressure: number | null;
   normalPressure: number | null;
   weather: string | null;
-  /** 気温・風の観測時刻（日本時間、例: 2026-12-26T09:40:00+09:00）。10分ごとに更新 */
+  /** 気温の観測時刻（日本時間、例: 2026-12-26T09:40:00+09:00）。10分ごとに更新 */
   observedAt: string | null;
   /** 天気の観測時刻。天気は1時間ごとの観測なので observedAt より古いことがある */
   weatherObservedAt: string | null;
+  stations: CurrentWeatherStations;
+};
+
+const EMPTY_STATIONS: CurrentWeatherStations = {
+  temperature: null,
+  wind: null,
+  pressure: null,
+  weather: null,
 };
 
 const EMPTY_WEATHER: CurrentWeather = {
@@ -225,6 +299,7 @@ const EMPTY_WEATHER: CurrentWeather = {
   weather: null,
   observedAt: null,
   weatherObservedAt: null,
+  stations: EMPTY_STATIONS,
 };
 
 // AMeDAS の観測キー（日本時間の YYYYMMDDHHmmss）を ISO 形式にする
@@ -269,11 +344,69 @@ function pickLatest(
   return null;
 }
 
+type WeatherElement = keyof CurrentWeatherStations;
+
+// amedastable.json の elems は観測項目ごとの有無で、
+// 0 気温 / 1 降水量 / 2 風 / 3 日照 / 4 日照の種類 / 5 積雪 / 6 湿度 / 7 気圧 の順。
+// 天気は elems に欄が無いが、気圧を測っている観測所（気象台など）だけが観測している。
+const ELEMS_INDEX: Record<WeatherElement, number> = {
+  temperature: 0,
+  wind: 2,
+  pressure: 7,
+  weather: 7,
+};
+
+/** element を測っている観測所のうち、指定した地点に一番近いもの */
+function nearestStationFor(
+  table: AmedasTable,
+  latitude: number,
+  longitude: number,
+  element: WeatherElement
+): AmedasStationRef | null {
+  let nearest: AmedasStationRef | null = null;
+  for (const [id, st] of Object.entries(table)) {
+    if (st.elems[ELEMS_INDEX[element]] !== "1") continue;
+    const distanceKm = haversineDist(
+      latitude,
+      longitude,
+      toDecimalDeg(st.lat),
+      toDecimalDeg(st.lon)
+    );
+    if (!nearest || distanceKm < nearest.distanceKm) {
+      nearest = { id, name: st.kjName, distanceKm };
+    }
+  }
+  return nearest;
+}
+
+// 最新の観測時刻のブロックを取り、まだ配信されていなければ1つ前のブロックを取る
+async function fetchStationData(
+  stationId: string,
+  latestTime: Date
+): Promise<AmedasPointData | null> {
+  for (let offset = 0; offset <= 1; offset++) {
+    const date = new Date(latestTime.getTime() - offset * 3 * 60 * 60 * 1000);
+    try {
+      const res = await fetch(amedasBlockUrl(stationId, date), { cache: "no-store" });
+      if (res.ok) {
+        return (await res.json()) as AmedasPointData;
+      }
+    } catch {
+      // try previous block
+    }
+  }
+  return null;
+}
+
+/**
+ * 指定した地点の現在の気象データを、アメダスから取る。
+ * 観測所によって測っている項目が違うため、項目ごとに
+ * 「その項目を測っている一番近い観測所」を選ぶ。どの観測所の値かは stations に残す。
+ */
 export async function fetchCurrentWeather(
   latitude: number,
   longitude: number
 ): Promise<CurrentWeather> {
-  // 1. Find nearest AMeDAS station
   const tableRes = await fetch(
     "https://www.jma.go.jp/bosai/amedas/const/amedastable.json",
     { cache: "no-store" }
@@ -281,53 +414,94 @@ export async function fetchCurrentWeather(
   if (!tableRes.ok) return EMPTY_WEATHER;
   const table = (await tableRes.json()) as AmedasTable;
 
-  let nearestId = "";
-  let nearestDist = Infinity;
-  for (const [id, st] of Object.entries(table)) {
-    const dist = haversineDist(latitude, longitude, toDecimalDeg(st.lat), toDecimalDeg(st.lon));
-    if (dist < nearestDist) {
-      nearestDist = dist;
-      nearestId = id;
-    }
-  }
-  if (!nearestId) return EMPTY_WEATHER;
+  const candidates: Record<WeatherElement, AmedasStationRef | null> = {
+    temperature: nearestStationFor(table, latitude, longitude, "temperature"),
+    wind: nearestStationFor(table, latitude, longitude, "wind"),
+    pressure: nearestStationFor(table, latitude, longitude, "pressure"),
+    weather: nearestStationFor(table, latitude, longitude, "weather"),
+  };
 
-  // 2. Resolve the block from JMA's latest observation time, then fall back to
-  //    the previous block if the newest one isn't published yet.
+  // 同じ観測所は1回だけ取る
   const latestTime = await fetchAmedasLatestTime();
-  let data: AmedasPointData | null = null;
-  for (let offset = 0; offset <= 1; offset++) {
-    const date = new Date(latestTime.getTime() - offset * 3 * 60 * 60 * 1000);
-    try {
-      const res = await fetch(amedasBlockUrl(nearestId, date), { cache: "no-store" });
-      if (res.ok) {
-        data = (await res.json()) as AmedasPointData;
-        break;
-      }
-    } catch {
-      // try previous block
-    }
-  }
-  if (!data) return EMPTY_WEATHER;
+  const stationIds = Array.from(
+    new Set(
+      Object.values(candidates)
+        .filter((st): st is AmedasStationRef => st !== null)
+        .map((st) => st.id)
+    )
+  );
+  const dataById = new Map<string, AmedasPointData | null>(
+    await Promise.all(
+      stationIds.map(
+        async (id) => [id, await fetchStationData(id, latestTime)] as const
+      )
+    )
+  );
 
-  // 3. Extract latest value per field (each field updates at its own interval;
-  //    weather is only present on hourly entries)
-  const keys = Object.keys(data).sort().reverse();
-  const windDirCode = pickLatest(data, keys, "windDirection");
-  const weatherCode = pickLatest(data, keys, "weather");
-  const observedKey =
-    latestKeyWith(data, keys, "temp") ?? latestKeyWith(data, keys, "wind");
-  const weatherKey = latestKeyWith(data, keys, "weather");
+  // element の観測所のデータと、新しい順の観測キー
+  const sourceFor = (element: WeatherElement) => {
+    const station = candidates[element];
+    const data = station ? dataById.get(station.id) : null;
+    if (!station || !data) return null;
+    return { station, data, keys: Object.keys(data).sort().reverse() };
+  };
 
+  const temperatureSource = sourceFor("temperature");
+  const windSource = sourceFor("wind");
+  const pressureSource = sourceFor("pressure");
+  const weatherSource = sourceFor("weather");
+
+  const temperature = temperatureSource
+    ? pickLatest(temperatureSource.data, temperatureSource.keys, "temp")
+    : null;
+  const windDirCode = windSource
+    ? pickLatest(windSource.data, windSource.keys, "windDirection")
+    : null;
+  const windSpeed = windSource
+    ? pickLatest(windSource.data, windSource.keys, "wind")
+    : null;
+  const pressure = pressureSource
+    ? pickLatest(pressureSource.data, pressureSource.keys, "pressure")
+    : null;
+  const normalPressure = pressureSource
+    ? pickLatest(pressureSource.data, pressureSource.keys, "normalPressure")
+    : null;
+  const weatherCode = weatherSource
+    ? pickLatest(weatherSource.data, weatherSource.keys, "weather")
+    : null;
+  const weather =
+    weatherCode !== null ? (AMEDAS_WEATHER_NAMES[weatherCode] ?? null) : null;
+
+  const observedKey = temperatureSource
+    ? latestKeyWith(temperatureSource.data, temperatureSource.keys, "temp")
+    : null;
+  const weatherKey = weatherSource
+    ? latestKeyWith(weatherSource.data, weatherSource.keys, "weather")
+    : null;
+
+  // 値が取れなかった項目は、観測所も null にする（その観測所の値は使っていないため）
   return {
-    temperature: pickLatest(data, keys, "temp"),
-    windDirection: windDirCode !== null ? (AMEDAS_DIR_TO_DEG[windDirCode] ?? null) : null,
-    windSpeed: pickLatest(data, keys, "wind"),
-    pressure: pickLatest(data, keys, "pressure"),
-    normalPressure: pickLatest(data, keys, "normalPressure"),
-    weather: weatherCode !== null ? (AMEDAS_WEATHER_NAMES[weatherCode] ?? null) : null,
+    temperature,
+    windDirection:
+      windDirCode !== null ? (AMEDAS_DIR_TO_DEG[windDirCode] ?? null) : null,
+    windSpeed,
+    pressure,
+    normalPressure,
+    weather,
     observedAt: observedKey ? amedasKeyToIso(observedKey) : null,
     weatherObservedAt: weatherKey ? amedasKeyToIso(weatherKey) : null,
+    stations: {
+      temperature: temperature !== null ? (temperatureSource?.station ?? null) : null,
+      wind:
+        windDirCode !== null || windSpeed !== null
+          ? (windSource?.station ?? null)
+          : null,
+      pressure:
+        pressure !== null || normalPressure !== null
+          ? (pressureSource?.station ?? null)
+          : null,
+      weather: weather !== null ? (weatherSource?.station ?? null) : null,
+    },
   };
 }
 

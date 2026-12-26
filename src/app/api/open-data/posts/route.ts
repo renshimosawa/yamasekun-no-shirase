@@ -53,6 +53,10 @@ const PUBLIC_COLUMNS = [
   "wind_direction",
   "pressure",
   "normal_pressure",
+  "temperature_station",
+  "wind_station",
+  "pressure_station",
+  "weather_station",
 ].join(", ");
 
 const CORS_HEADERS = {
@@ -77,6 +81,10 @@ type PostRow = {
   wind_direction: number | null;
   pressure: number | null;
   normal_pressure: number | null;
+  temperature_station: string | null;
+  wind_station: string | null;
+  pressure_station: string | null;
+  weather_station: string | null;
 };
 
 type OpenDataQuery = {
@@ -221,6 +229,10 @@ const toPublicRecord = (row: PostRow) => ({
   wind_direction: row.wind_direction,
   pressure: row.pressure,
   normal_pressure: row.normal_pressure,
+  temperature_station: row.temperature_station,
+  wind_station: row.wind_station,
+  pressure_station: row.pressure_station,
+  weather_station: row.weather_station,
 });
 
 const errorResponse = (status: number, code: string, message: string) =>

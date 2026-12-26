@@ -111,7 +111,11 @@ GET https://yamasekun.jp/api/open-data/posts/?from=2026-11-01&to=2026-11-18&muni
       "wind": 1.3,
       "wind_direction": 292.5,
       "pressure": null,
-      "normal_pressure": null
+      "normal_pressure": null,
+      "temperature_station": null,
+      "wind_station": null,
+      "pressure_station": null,
+      "weather_station": null
     }
   ]
 }
@@ -120,7 +124,13 @@ GET https://yamasekun.jp/api/open-data/posts/?from=2026-11-01&to=2026-11-18&muni
 - `pagination.next` は次のページの URL です。最後のページでは `null` になります。
 - `posted_at` は UTC です。
 - `intensity` が 0 の投稿は「におわない」報告で、`smell_type` は `null`、`emoji` に投稿者が選んだ絵文字が入ります。
-- 気象値（`temperature` `wind` `wind_direction` `pressure` `normal_pressure` `weather`）は、投稿時点で投稿場所に最も近いアメダス観測点の観測値です。取得できなかった場合は `null` です。
+- 気象値（`temperature` `wind` `wind_direction` `pressure` `normal_pressure` `weather`）は、投稿時点のアメダスの観測値です。取得できなかった場合は `null` です。
+- アメダスは観測所によって測っている項目が違うため、項目ごとに、その項目を測っている観測所のうち投稿場所に一番近いものから値を取っています。値を取った観測所の番号は次の項目に入ります。番号は気象庁の [amedastable.json](https://www.jma.go.jp/bosai/amedas/const/amedastable.json) で観測所名と位置を引けます。
+  - `temperature_station`：`temperature`
+  - `wind_station`：`wind` と `wind_direction`
+  - `pressure_station`：`pressure` と `normal_pressure`
+  - `weather_station`：`weather`
+- 観測所番号の項目を追加する前の投稿では、観測所番号は `null` です。それまでは、すべての項目を投稿場所に一番近い観測所から取っていたため、その観測所が測っていない項目は `null` になっています。
 
 ### 公開していない項目
 
