@@ -45,6 +45,105 @@ const API_PARAMETERS = [
   },
 ];
 
+const AMEDAS_TABLE_URL =
+  "https://www.jma.go.jp/bosai/amedas/const/amedastable.json";
+
+// 応答の一番外側の項目
+const RESPONSE_FIELDS = [
+  {
+    name: "license",
+    description: "ライセンスの名前（name）と URL（url）。",
+  },
+  {
+    name: "attribution",
+    description: "使うときに表示する出典。",
+  },
+  {
+    name: "query",
+    description: "実際に使った条件。省略した条件には、既定の値が入ります。",
+  },
+  {
+    name: "pagination",
+    description:
+      "total は条件に合う投稿の件数、count はこの応答に入っている件数、next は次のページの URL です。最後のページでは next が null になります。",
+  },
+  {
+    name: "data",
+    description: "投稿の一覧。1 件ごとの項目は次のとおりです。",
+  },
+];
+
+// data に入る投稿 1 件ごとの項目
+const RECORD_FIELDS = [
+  { name: "id", description: "投稿の ID。" },
+  {
+    name: "posted_at",
+    description: "投稿日時。UTC（協定世界時）で、ISO 8601 形式です。",
+  },
+  {
+    name: "intensity",
+    description: "においの強さ。0〜3 で、0 は「におわない」という投稿です。",
+  },
+  {
+    name: "smell_type",
+    description:
+      "においの種類（hoya、iron、umineko、dog_food、livestock）。intensity が 0 の投稿では null です。",
+  },
+  {
+    name: "smell_type_label",
+    description: "においの種類の日本語名（ホヤ、鉄など）。",
+  },
+  {
+    name: "emoji",
+    description:
+      "intensity が 0 の投稿で、投稿者が選んだ絵文字。それ以外の投稿では null です。",
+  },
+  {
+    name: "latitude / longitude",
+    description: "投稿場所の緯度と経度。小数第 3 位（約 100m）に丸めています。",
+  },
+  {
+    name: "municipality",
+    description: "投稿場所の都道府県と市区町村（例：青森県八戸市）。",
+  },
+  {
+    name: "district",
+    description: "投稿場所の町名・字（例：内丸一丁目）。",
+  },
+  {
+    name: "weather",
+    description: "天気（例：晴れ、雪）。アメダスが自動で観測した天気です。",
+  },
+  { name: "temperature", description: "気温（℃）。" },
+  { name: "wind", description: "風速（m/s）。" },
+  {
+    name: "wind_direction",
+    description:
+      "風向。風が吹いてくる向きを、北を 0 として時計回りの角度（22.5° きざみ）で表します。北東の風なら 45、西の風なら 270 です。風が無い時は null です。",
+  },
+  { name: "pressure", description: "現地気圧（hPa）。" },
+  {
+    name: "normal_pressure",
+    description: "海面気圧（hPa）。現地気圧を海面の高さに換算した値です。",
+  },
+  {
+    name: "temperature_station",
+    description: "temperature を取ったアメダス観測所の番号（例：31602）。",
+  },
+  {
+    name: "wind_station",
+    description: "wind と wind_direction を取ったアメダス観測所の番号。",
+  },
+  {
+    name: "pressure_station",
+    description: "pressure と normal_pressure を取ったアメダス観測所の番号。",
+  },
+  {
+    name: "weather_station",
+    description: "weather を取ったアメダス観測所の番号。",
+  },
+];
+
 export default function OpenDataPage() {
   return (
     <div className="min-h-[100svh] bg-white text-slate-900">
@@ -146,6 +245,39 @@ export default function OpenDataPage() {
           </dl>
           <p>
             条件はすべて省略できます。不正な値を指定すると、理由を書いたエラーを返します。
+          </p>
+
+          <h3 className="mt-2 text-lg font-bold">応答の項目</h3>
+          <dl className="flex flex-col gap-3">
+            {RESPONSE_FIELDS.map((field) => (
+              <div key={field.name}>
+                <dt className="font-mono font-bold">{field.name}</dt>
+                <dd className="pl-4">{field.description}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <h4 className="mt-2 font-bold">data に入る投稿の項目</h4>
+          <dl className="flex flex-col gap-3">
+            {RECORD_FIELDS.map((field) => (
+              <div key={field.name}>
+                <dt className="font-mono font-bold">{field.name}</dt>
+                <dd className="pl-4">{field.description}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            weather から normal_pressure までの気象データは、投稿した時点のアメダスの観測値です。取得できなかった項目は null になります。
+          </p>
+          <p>
+            アメダスは観測所によって測っている項目が違うため、項目ごとに、その項目を測っている観測所のうち投稿場所に一番近いものから値を取っています。観測所の番号から、気象庁の
+            <a href={AMEDAS_TABLE_URL} className={linkClassName}>
+              アメダス観測所の一覧（JSON）
+            </a>
+            で観測所名と位置を調べられます。
+          </p>
+          <p>
+            観測所の番号は、この項目を追加する前の投稿では null です。その頃は、すべての項目を投稿場所に一番近い観測所から取っていたため、その観測所が測っていない項目は null になっています。
           </p>
         </section>
       </main>

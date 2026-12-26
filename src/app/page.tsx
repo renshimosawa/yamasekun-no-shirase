@@ -9,13 +9,10 @@ import { getSession } from "next-auth/react";
 
 import {
   fetchCurrentWeather,
-  fetchHachinoheForecast,
   formatObservedTime,
   haversineDist,
-  isInHachinoheForecastArea,
   type CurrentWeatherStations,
   type CurrentWeather,
-  type HachinoheForecast,
 } from "@/lib/weather";
 import Header from "@/components/Header";
 import IosPwaGuideBanner from "@/components/IosPwaGuideBanner";
@@ -34,8 +31,6 @@ const OpenStreetMap = dynamicImport(
     ssr: false,
   },
 );
-
-type TodayForecast = HachinoheForecast;
 
 type Coordinates = { latitude: number; longitude: number };
 
@@ -77,7 +72,7 @@ const AMEDAS_WEATHER_EMOJI: Record<string, string> = {
 };
 
 // 天気文字列を絵文字に変換。
-// AMeDASのweather値は完全一致、気象庁の予報文（例: くもり　所により　雪）は部分一致で判定。
+// AMeDASのweather値は完全一致で判定し、一覧に無い文字列は部分一致で判定する。
 const weatherToEmoji = (weather: string): string => {
   const exact = AMEDAS_WEATHER_EMOJI[weather];
   if (exact) return exact;
@@ -109,28 +104,6 @@ export default function Home() {
   const [authStatus, setAuthStatus] = useState<
     "loading" | "authenticated" | "unauthenticated"
   >("loading");
-  // 予報は補助。表示の主は現在の観測値（アメダス）で、予報が取れなくても表示は止めない
-  const [forecast, setForecast] = useState<TodayForecast | null>(null);
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadForecast = async () => {
-      try {
-        const data = await fetchHachinoheForecast();
-        if (!isMounted) return;
-        setForecast(data);
-      } catch (err) {
-        console.error("Failed to fetch forecast", err);
-      }
-    };
-
-    loadForecast();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -172,8 +145,6 @@ export default function Home() {
   );
   const [stations, setStations] =
     useState<CurrentWeatherStations>(EMPTY_STATIONS);
-  // 八戸の予報（三八上北）の範囲にいるか。範囲外では予報を使わない
-  const [isInForecastArea, setIsInForecastArea] = useState(true);
   const [isLoadingTemp, setIsLoadingTemp] = useState(true);
   // 風のエフェクトは自動では動かさず、利用者がボタンで付けた時だけ表示する
   const [isWindEffectOn, setIsWindEffectOn] = useState(false);
@@ -200,13 +171,12 @@ export default function Home() {
       lastWeatherCoordsRef.current = coords;
       const requestId = ++weatherRequestIdRef.current;
       try {
-        const [weather, inArea] = await Promise.all([
-          fetchCurrentWeather(coords.latitude, coords.longitude),
-          isInHachinoheForecastArea(coords.latitude, coords.longitude),
-        ]);
+        const weather = await fetchCurrentWeather(
+          coords.latitude,
+          coords.longitude,
+        );
         if (requestId !== weatherRequestIdRef.current) return;
         applyCurrentWeather(weather);
-        setIsInForecastArea(inArea);
         setTempError(null);
       } catch (err) {
         if (requestId !== weatherRequestIdRef.current) return;
@@ -252,8 +222,6 @@ export default function Home() {
     [loadWeatherAt],
   );
 
-  const activeForecast = isInForecastArea ? forecast : null;
-
   const weatherCard = useMemo(() => {
     if (isLoadingTemp) {
       return {
@@ -264,9 +232,6 @@ export default function Home() {
       } as const;
     }
 
-    // 天気は現在の観測値を優先し、観測が無い時だけ予報で補う
-    const forecastWeather = activeForecast?.weather ?? null;
-    const shownWeather = currentWeather ?? forecastWeather;
     // 天気は1時間ごとの観測なので、気温・風と時刻が違う時は観測時刻を添える
     const weatherTime =
       weatherObservedAt && weatherObservedAt !== observedAt
@@ -277,17 +242,12 @@ export default function Home() {
       : "";
     const weatherLine = currentWeather
       ? `現在の天気: ${currentWeather}${weatherNote}`
-      : forecastWeather
-        ? `天気（予報）: ${forecastWeather}`
-        : tempError
-          ? `エラー: ${tempError}`
-          : "天気情報が利用できません。";
-    const forecastWindLine = activeForecast?.wind
-      ? `\n風の予報: ${activeForecast.wind}`
-      : "";
+      : tempError
+        ? `エラー: ${tempError}`
+        : "天気情報が利用できません。";
 
     return {
-      weather: shownWeather ? weatherToEmoji(shownWeather) : "⚠️",
+      weather: currentWeather ? weatherToEmoji(currentWeather) : "⚠️",
       temperatureLabel:
         currentTemp !== null
           ? `${currentTemp.toFixed(1)}℃`
@@ -296,10 +256,9 @@ export default function Home() {
         currentTemp !== null
           ? `現在気温: ${currentTemp.toFixed(1)}℃${stations.temperature ? `（${stations.temperature.name}）` : ""}`
           : (tempError ?? "気温の取得に失敗しました。"),
-      tooltip: `${weatherLine}${forecastWindLine}`,
+      tooltip: weatherLine,
     } as const;
   }, [
-    activeForecast,
     currentTemp,
     currentWeather,
     observedAt,
@@ -358,13 +317,6 @@ export default function Home() {
   const refreshAllData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      // 予報を更新（失敗しても現在の天気と投稿の更新は続ける）
-      try {
-        setForecast(await fetchHachinoheForecast());
-      } catch (err) {
-        console.error("Failed to refresh forecast", err);
-      }
-
       // 現在の天気・気温・風を、今いる場所で更新
       await loadWeatherAt(weatherCoordsRef.current);
 
@@ -419,8 +371,8 @@ export default function Home() {
           label="風"
           tooltip={
             currentWindDir !== null
-              ? `風向: ${degreesToCompass(currentWindDir)}（${Math.round(currentWindDir)}°）${currentWindSpeed !== null ? `\n風速: ${currentWindSpeed.toFixed(1)}m/s` : ""}${stations.wind ? `\n観測所: ${stations.wind.name}` : ""}${activeForecast?.wind ? `\n予報: ${activeForecast.wind}` : ""}`
-              : (activeForecast?.wind ?? weatherCard.tooltip)
+              ? `風向: ${degreesToCompass(currentWindDir)}（${Math.round(currentWindDir)}°）${currentWindSpeed !== null ? `\n風速: ${currentWindSpeed.toFixed(1)}m/s` : ""}${stations.wind ? `\n観測所: ${stations.wind.name}` : ""}`
+              : weatherCard.tooltip
           }
         />
         {observedAt && (

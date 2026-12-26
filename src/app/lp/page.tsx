@@ -124,12 +124,6 @@ const usedOpenData = [
     licenseUrl: "https://www.jma.go.jp/jma/kishou/info/coment.html",
   },
   {
-    name: "八戸の天気予報",
-    provider: "気象庁",
-    license: "気象庁ホームページ利用規約",
-    licenseUrl: "https://www.jma.go.jp/jma/kishou/info/coment.html",
-  },
-  {
     name: "住所（逆ジオコーディング）・市区町村コード",
     provider: "国土地理院",
     license: "国土地理院コンテンツ利用規約",
