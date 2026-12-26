@@ -16,7 +16,6 @@ import {
 } from "@/lib/weather";
 import Header from "@/components/Header";
 import IosPwaGuideBanner from "@/components/IosPwaGuideBanner";
-import WindParticles from "@/components/WindParticles";
 import FloatingPostButton from "@/components/FloatingPostButton";
 import PostDetailSheet from "@/components/PostDetailSheet";
 import WeatherCircle from "@/components/WeatherCircle";
@@ -152,8 +151,6 @@ export default function Home() {
     null,
   );
   const [isLoadingTemp, setIsLoadingTemp] = useState(true);
-  // 風のエフェクトは自動では動かさず、利用者がボタンで付けた時だけ表示する
-  const [isWindEffectOn, setIsWindEffectOn] = useState(false);
 
   const applyCurrentWeather = useCallback((weather: CurrentWeather) => {
     setCurrentTemp(weather.temperature);
@@ -319,9 +316,6 @@ export default function Home() {
           onGeolocationFixChange={setHasGeolocationFix}
         />
       </div>
-      {isWindEffectOn && (
-        <WindParticles degrees={currentWindDir} speed={currentWindSpeed} />
-      )}
       <Header session={session} status={authStatus} />
 
       <IosPwaGuideBanner />
@@ -393,34 +387,6 @@ export default function Home() {
             </svg>
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => setIsWindEffectOn((prev) => !prev)}
-          aria-pressed={isWindEffectOn}
-          aria-label="風の動きを表示"
-          title={isWindEffectOn ? "風の動きを止める" : "風の動きを表示"}
-          className={`rounded-full border p-3 shadow-lg backdrop-blur-sm transition-all duration-200 hover:shadow-xl active:scale-95 transform ${
-            isWindEffectOn
-              ? "border-blue-700 bg-blue-700 text-white"
-              : "border-gray-200 bg-white/90 text-gray-700"
-          }`}
-        >
-          <svg
-            className="w-5 h-5"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            xmlns="http://www.w3.org/2000/svg"
-            aria-hidden="true"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7"
-            />
-          </svg>
-        </button>
         <RefreshButton onRefresh={refreshAllData} isLoading={isRefreshing} />
       </div>
       <div className="w-full pointer-events-auto absolute bottom-8 left-0 z-[4000] px-4">
