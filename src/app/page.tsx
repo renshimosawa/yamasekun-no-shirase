@@ -7,9 +7,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "next-auth";
 import { getSession } from "next-auth/react";
 
-import { fetchCurrentWeather, fetchHachinoheForecast } from "@/lib/weather";
+import {
+  fetchCurrentWeather,
+  fetchHachinoheForecast,
+  formatObservedTime,
+  type CurrentWeather,
+  type HachinoheForecast,
+} from "@/lib/weather";
 import Header from "@/components/Header";
 import IosPwaGuideBanner from "@/components/IosPwaGuideBanner";
+import WindParticles from "@/components/WindParticles";
 import FloatingPostButton from "@/components/FloatingPostButton";
 import PostDetailSheet from "@/components/PostDetailSheet";
 import WeatherCircle from "@/components/WeatherCircle";
@@ -25,12 +32,7 @@ const OpenStreetMap = dynamicImport(
   },
 );
 
-type TodayForecast = {
-  weather: string;
-  maxTemperature: string | null;
-  minTemperature: string | null;
-  wind: string;
-};
+type TodayForecast = HachinoheForecast;
 
 const DOMAIN_NOTICE_DISMISSED_KEY = "domain_notice_dismissed_v1";
 
@@ -56,7 +58,7 @@ const AMEDAS_WEATHER_EMOJI: Record<string, string> = {
 };
 
 // 天気文字列を絵文字に変換。
-// AMeDASのweather値は完全一致、予報（tsukumijima）の複合文字列は部分一致で判定。
+// AMeDASのweather値は完全一致、気象庁の予報文（例: くもり　所により　雪）は部分一致で判定。
 const weatherToEmoji = (weather: string): string => {
   const exact = AMEDAS_WEATHER_EMOJI[weather];
   if (exact) return exact;
@@ -88,9 +90,8 @@ export default function Home() {
   const [authStatus, setAuthStatus] = useState<
     "loading" | "authenticated" | "unauthenticated"
   >("loading");
+  // 予報は補助。表示の主は現在の観測値（アメダス）で、予報が取れなくても表示は止めない
   const [forecast, setForecast] = useState<TodayForecast | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -99,23 +100,9 @@ export default function Home() {
       try {
         const data = await fetchHachinoheForecast();
         if (!isMounted) return;
-
-        const today = data.forecasts[0];
-        setForecast({
-          weather: today?.detail.weather ?? today?.telop ?? "--",
-          maxTemperature: today?.temperature.max.celsius ?? null,
-          minTemperature: today?.temperature.min.celsius ?? null,
-          wind: today?.detail.wind ?? "--",
-        });
+        setForecast(data);
       } catch (err) {
-        if (!isMounted) return;
-        setError(
-          err instanceof Error ? err.message : "天気情報の取得に失敗しました。",
-        );
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
+        console.error("Failed to fetch forecast", err);
       }
     };
 
@@ -160,17 +147,29 @@ export default function Home() {
   const [currentWindDir, setCurrentWindDir] = useState<number | null>(null);
   const [currentWindSpeed, setCurrentWindSpeed] = useState<number | null>(null);
   const [currentWeather, setCurrentWeather] = useState<string | null>(null);
+  const [observedAt, setObservedAt] = useState<string | null>(null);
+  const [weatherObservedAt, setWeatherObservedAt] = useState<string | null>(
+    null,
+  );
   const [isLoadingTemp, setIsLoadingTemp] = useState(true);
+  // 風のエフェクトは自動では動かさず、利用者がボタンで付けた時だけ表示する
+  const [isWindEffectOn, setIsWindEffectOn] = useState(false);
+
+  const applyCurrentWeather = useCallback((weather: CurrentWeather) => {
+    setCurrentTemp(weather.temperature);
+    setCurrentWindDir(weather.windDirection);
+    setCurrentWindSpeed(weather.windSpeed);
+    setCurrentWeather(weather.weather);
+    setObservedAt(weather.observedAt);
+    setWeatherObservedAt(weather.weatherObservedAt);
+  }, []);
   const [tempError, setTempError] = useState<string | null>(null);
 
   useEffect(() => {
     const loadCurrentWeather = async () => {
       try {
         const weather = await fetchCurrentWeather(40.5086, 141.482);
-        setCurrentTemp(weather.temperature);
-        setCurrentWindDir(weather.windDirection);
-        setCurrentWindSpeed(weather.windSpeed);
-        setCurrentWeather(weather.weather);
+        applyCurrentWeather(weather);
       } catch (err) {
         setTempError(
           err instanceof Error ? err.message : "気温の取得に失敗しました。",
@@ -181,10 +180,10 @@ export default function Home() {
     };
 
     void loadCurrentWeather();
-  }, []);
+  }, [applyCurrentWeather]);
 
   const weatherCard = useMemo(() => {
-    if (isLoading) {
+    if (isLoadingTemp) {
       return {
         weather: "⛅",
         temperatureLabel: "--",
@@ -193,37 +192,43 @@ export default function Home() {
       } as const;
     }
 
-    if (error || !forecast) {
-      return {
-        weather: "⚠️",
-        temperatureLabel: "--",
-        temperatureTooltip: error
-          ? `エラー: ${error}`
-          : "気温情報が利用できません。",
-        tooltip: error ? `エラー: ${error}` : "天気情報が利用できません。",
-      } as const;
-    }
+    // 天気は現在の観測値を優先し、観測が無い時だけ予報で補う
+    const forecastWeather = forecast?.weather ?? null;
+    const shownWeather = currentWeather ?? forecastWeather;
+    // 天気は1時間ごとの観測なので、気温・風と時刻が違う時は観測時刻を添える
+    const weatherTimeNote =
+      weatherObservedAt && weatherObservedAt !== observedAt
+        ? `（${formatObservedTime(weatherObservedAt)}観測）`
+        : "";
+    const weatherLine = currentWeather
+      ? `現在の天気: ${currentWeather}${weatherTimeNote}`
+      : forecastWeather
+        ? `天気（予報）: ${forecastWeather}`
+        : tempError
+          ? `エラー: ${tempError}`
+          : "天気情報が利用できません。";
+    const forecastWindLine = forecast?.wind
+      ? `\n風の予報: ${forecast.wind}`
+      : "";
 
     return {
-      weather: weatherToEmoji(currentWeather ?? forecast.weather),
+      weather: shownWeather ? weatherToEmoji(shownWeather) : "⚠️",
       temperatureLabel:
         currentTemp !== null
           ? `${currentTemp.toFixed(1)}℃`
-          : isLoadingTemp
-            ? "取得中..."
-            : (tempError ?? "--"),
+          : (tempError ?? "--"),
       temperatureTooltip:
         currentTemp !== null
           ? `現在気温: ${currentTemp.toFixed(1)}℃`
           : (tempError ?? "気温の取得に失敗しました。"),
-      tooltip: `天気: ${currentWeather ?? forecast.weather}\n風向き: ${forecast.wind}`,
+      tooltip: `${weatherLine}${forecastWindLine}`,
     } as const;
   }, [
-    error,
     forecast,
-    isLoading,
     currentTemp,
     currentWeather,
+    observedAt,
+    weatherObservedAt,
     isLoadingTemp,
     tempError,
   ]);
@@ -277,23 +282,17 @@ export default function Home() {
   const refreshAllData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      // 天気情報を更新
-      const forecastData = await fetchHachinoheForecast();
-      const today = forecastData.forecasts[0];
-      setForecast({
-        weather: today?.detail.weather ?? today?.telop ?? "--",
-        maxTemperature: today?.temperature.max.celsius ?? null,
-        minTemperature: today?.temperature.min.celsius ?? null,
-        wind: today?.detail.wind ?? "--",
-      });
+      // 予報を更新（失敗しても現在の天気と投稿の更新は続ける）
+      try {
+        setForecast(await fetchHachinoheForecast());
+      } catch (err) {
+        console.error("Failed to refresh forecast", err);
+      }
 
-      // 現在の気温・風向を更新
+      // 現在の天気・気温・風を更新
       try {
         const weather = await fetchCurrentWeather(40.5086, 141.482);
-        setCurrentTemp(weather.temperature);
-        setCurrentWindDir(weather.windDirection);
-        setCurrentWindSpeed(weather.windSpeed);
-        setCurrentWeather(weather.weather);
+        applyCurrentWeather(weather);
         setTempError(null);
       } catch (err) {
         setTempError(
@@ -304,13 +303,11 @@ export default function Home() {
       // 投稿データを更新
       await fetchPosts();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "データの更新に失敗しました。",
-      );
+      console.error("Failed to refresh data", err);
     } finally {
       setIsRefreshing(false);
     }
-  }, [fetchPosts]);
+  }, [fetchPosts, applyCurrentWeather]);
 
   return (
     <div className="font-sans relative min-h-[100svh] w-screen overflow-hidden">
@@ -322,6 +319,9 @@ export default function Home() {
           onGeolocationFixChange={setHasGeolocationFix}
         />
       </div>
+      {isWindEffectOn && (
+        <WindParticles degrees={currentWindDir} speed={currentWindSpeed} />
+      )}
       <Header session={session} status={authStatus} />
 
       <IosPwaGuideBanner />
@@ -354,6 +354,11 @@ export default function Home() {
               : (forecast?.wind ?? weatherCard.tooltip)
           }
         />
+        {observedAt && (
+          <p className="w-16 rounded-full bg-black/70 py-1 text-center text-[10px] font-medium text-white shadow-lg backdrop-blur">
+            {formatObservedTime(observedAt)}現在
+          </p>
+        )}
       </aside>
       <div className="pointer-events-auto absolute right-6 top-48 z-[1000] flex flex-col gap-2">
         {hasGeolocationFix && (
@@ -388,6 +393,34 @@ export default function Home() {
             </svg>
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setIsWindEffectOn((prev) => !prev)}
+          aria-pressed={isWindEffectOn}
+          aria-label="風の動きを表示"
+          title={isWindEffectOn ? "風の動きを止める" : "風の動きを表示"}
+          className={`rounded-full border p-3 shadow-lg backdrop-blur-sm transition-all duration-200 hover:shadow-xl active:scale-95 transform ${
+            isWindEffectOn
+              ? "border-blue-700 bg-blue-700 text-white"
+              : "border-gray-200 bg-white/90 text-gray-700"
+          }`}
+        >
+          <svg
+            className="w-5 h-5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7"
+            />
+          </svg>
+        </button>
         <RefreshButton onRefresh={refreshAllData} isLoading={isRefreshing} />
       </div>
       <div className="w-full pointer-events-auto absolute bottom-8 left-0 z-[4000] px-4">
