@@ -40,6 +40,9 @@ const FALLBACK_COORDS: Coordinates = { latitude: 40.5086, longitude: 141.482 };
 const GEOLOCATION_WAIT_MS = 3000;
 // 前に天気を取った地点からこれ以上動いたら、取り直す
 const REFETCH_DISTANCE_KM = 1;
+// 画面に戻ってきた時、前に天気を取ってからこれ以上経っていたら取り直す。
+// アメダスは10分ごとの更新なので、それより短くしても値は変わらない
+const REFETCH_INTERVAL_MS = 10 * 60 * 1000;
 
 const EMPTY_STATIONS: CurrentWeatherStations = {
   temperature: null,
@@ -163,12 +166,15 @@ export default function Home() {
   // 天気は現在地で取る。現在地が取れない時は FALLBACK_COORDS で取る
   const weatherCoordsRef = useRef<Coordinates>(FALLBACK_COORDS);
   const lastWeatherCoordsRef = useRef<Coordinates | null>(null);
+  // 前に天気を取りに行った時刻（Date.now() の値）
+  const lastWeatherFetchedAtRef = useRef<number | null>(null);
   // 古いリクエストの結果で、新しい地点の表示を上書きしないための番号
   const weatherRequestIdRef = useRef(0);
 
   const loadWeatherAt = useCallback(
     async (coords: Coordinates) => {
       lastWeatherCoordsRef.current = coords;
+      lastWeatherFetchedAtRef.current = Date.now();
       const requestId = ++weatherRequestIdRef.current;
       try {
         const weather = await fetchCurrentWeather(
@@ -200,6 +206,23 @@ export default function Home() {
       }
     }, GEOLOCATION_WAIT_MS);
     return () => window.clearTimeout(timer);
+  }, [loadWeatherAt]);
+
+  // アプリを裏に回して戻ってきた時、前に取ってから時間が経っていたら取り直す
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const lastFetchedAt = lastWeatherFetchedAtRef.current;
+      // まだ最初の取得をしていない時は、現在地を待つ処理に任せる
+      if (lastFetchedAt === null) return;
+      if (Date.now() - lastFetchedAt < REFETCH_INTERVAL_MS) return;
+      void loadWeatherAt(weatherCoordsRef.current);
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [loadWeatherAt]);
 
   const handleUserPositionChange = useCallback(
